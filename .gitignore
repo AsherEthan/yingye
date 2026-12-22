@@ -1,0 +1,19 @@
+# 只收正在用的桌面版和它的文档，其余留在本机
+/*
+!/.gitignore
+!/README.md
+!/docs/
+!/desktop/
+/docs/superpowers/plans/
+/docs/superpowers/specs/*Codex*
+
+node_modules/
+/desktop/release/
+/desktop/renderer/dist/
+/desktop/renderer/icon.ico
+# 离线语音模型约 400MB，下载方法见 README
+/desktop/voice/
+
+.env*
+*.log
+minimax.json

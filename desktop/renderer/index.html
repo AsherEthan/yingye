@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>映页</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"></header>
+<nav id="nav" aria-label="主导航"></nav>
+<main id="view"></main>
+<input type="file" id="files" multiple accept=".jpg,.jpeg,.png,.webp,.txt,.md,.docx" hidden>
+<input type="file" id="folder" webkitdirectory multiple hidden>
+<input type="file" id="legacy" accept=".json,.zj" hidden>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<div id="busy" role="status" hidden><div><i></i><span id="busytext"></span></div></div>
+<div id="drop" hidden>松开鼠标，导入文案和图片</div>
+<script src="dist/app.js"></script>
+</body>
+</html>
