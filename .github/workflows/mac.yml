@@ -57,7 +57,14 @@ jobs:
           exit $bad
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: shots-${{ matrix.name }}, path: "${{ runner.temp }}/shots", retention-days: 3 }
+        with:
+          name: shots-${{ matrix.name }}
+          path: ${{ runner.temp }}/shots
+          retention-days: 3
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: dmg-${{ matrix.name }}, path: desktop/release/mac/*.dmg, retention-days: 3, compression-level: 0 }
+        with:
+          name: dmg-${{ matrix.name }}
+          path: desktop/release/mac/*.dmg
+          retention-days: 3
+          compression-level: 0
