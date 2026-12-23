@@ -2,8 +2,6 @@
 name: Mac 版
 on:
   workflow_dispatch:
-  push:
-    branches: [macos]
 permissions:
   contents: read
 jobs:
