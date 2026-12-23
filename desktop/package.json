@@ -1,7 +1,7 @@
 {
   "name": "yingye-desktop",
   "productName": "映页",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "本地图文工作台，六平台制作与导出",

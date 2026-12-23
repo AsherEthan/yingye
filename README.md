@@ -1,13 +1,20 @@
 # 映页
 
-Windows 桌面工具：贴一篇文案，做成竖版视频，或小红书、公众号、抖音、X、Instagram、TikTok 的图文。作品和图片都存在自己的电脑上。
+Windows 和 Mac 桌面工具：贴一篇文案，做成竖版视频，或小红书、公众号、抖音、X、Instagram、TikTok 的图文。作品和图片都存在自己的电脑上。
 
 ## 下载
 
-到 [Releases](https://github.com/AsherEthan/yingye/releases/latest) 下载 `yingye-windows-x64.zip`，全部解压后双击「映页.exe」，不用安装。
+到 [Releases](https://github.com/AsherEthan/yingye/releases/latest) 下载：
 
-- 需要 64 位的 Windows 10 或 11。
-- 软件没有代码签名，第一次打开时 Windows 可能提示「未知发布者」，点「更多信息」→「仍要运行」。
+| 电脑 | 下载哪个 | 系统要求 |
+| --- | --- | --- |
+| Windows | `yingye-windows-x64.zip` | 64 位的 Windows 10 或 11 |
+| Mac，苹果芯片（M 系列） | `yingye-mac-apple-silicon.dmg` | macOS 13 或更新 |
+| Mac，Intel 芯片 | `yingye-mac-intel.dmg` | macOS 13 或更新 |
+
+- **Windows**：全部解压后双击「映页.exe」，不用安装。提示「未知发布者」时，点「更多信息」→「仍要运行」。
+- **Mac**：打开 dmg，把「映页」拖进「Applications」，再从「应用程序」打开。第一次会提示无法验证开发者，先点「完成」，再到「系统设置 → 隐私与安全性」点「仍要打开」，只需要一次。不确定芯片的话，点左上角苹果图标 →「关于本机」。
+- 有这些提示，是因为软件没有购买 Windows 和苹果的开发者签名。
 - 软件不登录任何平台账号，也不会自动发布，成品导出后由你自己上传。
 
 ## 能做什么
@@ -24,7 +31,7 @@ Windows 桌面工具：贴一篇文案，做成竖版视频，或小红书、公
 
 ## 从源码运行
 
-需要 Windows 和 Node.js。
+需要 Windows 或 Mac，以及 Node.js。
 
 ```
 cd desktop
@@ -32,7 +39,7 @@ npm install
 npm start
 ```
 
-检查用 `npm test`（单元测试）和 `npm run e2e`（真实窗口），打包用 `npm run pack`。模块约定见 [CONTRACT.md](desktop/CONTRACT.md)，公众号排版规则见 [docs/公众号排版规则.md](docs/公众号排版规则.md)。
+检查用 `npm test`（单元测试）和 `npm run e2e`（真实窗口），打包用 `npm run pack`，在哪个系统上运行就打哪个系统的包。Mac 版由 GitHub Actions（`.github/workflows/mac.yml`）打包和检查。模块约定见 [CONTRACT.md](desktop/CONTRACT.md)，公众号排版规则见 [docs/公众号排版规则.md](docs/公众号排版规则.md)。
 
 离线语音模型约 400MB，不在仓库里。从 [csukuangfj/kokoro-multi-lang-v1_1](https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1) 下载全部文件，放进 `desktop/voice/`。视频测试和打包需要它。
 

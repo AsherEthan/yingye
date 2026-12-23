@@ -11,7 +11,7 @@ async function start() {
 const act = (name, arg) => page.locator(`[data-act="${name}"]${arg === undefined ? '' : `[data-arg="${arg}"]`}`).first().click(), ok = () => page.locator('#modal .btn.primary').click();
 const step = async (name, fn) => { const t = Date.now(); await fn(); console.log('✔', name, Date.now() - t + 'ms'); }, shot = async name => { if (shots) { fs.mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
 const badge = (name, text) => page.locator('.job', { hasText: name }).locator('.badge', { hasText: text }).waitFor({ timeout: 40000 }), closed = () => page.waitForFunction(() => !document.getElementById('modal').open);
-const all = d => fs.readdirSync(d, { recursive: true }).map(f => path.join(d, f)).filter(f => fs.statSync(f).isFile());
+const all = d => fs.readdirSync(d, { recursive: true }).map(f => path.join(d, f)).filter(f => fs.lstatSync(f).isFile());
 (async () => {
   try {
     server = await fake.start(); await start();
