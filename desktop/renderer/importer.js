@@ -1,4 +1,4 @@
-import '../../local-studio/import.js';
+import './read-text.js';
 import * as m from '../core/model.cjs';
 import { migrate, readLegacy } from '../core/migrate.cjs';
 import { ORDER, PLATFORMS } from '../core/platforms.cjs';
