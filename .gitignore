@@ -2,6 +2,8 @@
 /*
 !/.gitignore
 !/README.md
+!/LICENSE
+!/.github/
 !/docs/
 !/desktop/
 /docs/superpowers/plans/
@@ -17,3 +19,4 @@ node_modules/
 .env*
 *.log
 minimax.json
+ai.json
