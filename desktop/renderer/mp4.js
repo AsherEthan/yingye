@@ -44,7 +44,7 @@ export async function mixdown({ line, clips, hits, music, level = 1 }) {
 const rest = () => new Promise(go => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); go(); }; c.port2.postMessage(0); });
 export async function encode({ canvas, draw, duration, audio, say = () => {}, cancelled = () => false, rate = 6e6, fps = FPS, title = '' }) {
   // 精简版系统可能缺少编码组件，先说清楚，不等做到一半才失败。
-  if (!await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE, bitrate: 192000 }) || !await canEncodeVideo('avc', { width: canvas.width, height: canvas.height, bitrate: rate })) throw new Error('这台电脑缺少视频编码组件。请在 Windows「设置 → 可选功能」里添加「媒体功能包」，重启后再导出。');
+  if (!await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE, bitrate: 192000 }) || !await canEncodeVideo('avc', { width: canvas.width, height: canvas.height, bitrate: rate })) throw new Error('这台电脑缺少视频编码组件。' + (navigator.userAgent.includes('Mac') ? '请把系统更新到最新版本后再试。' : '请在 Windows「设置 → 可选功能」里添加「媒体功能包」，重启后再导出。'));
   const target = new BufferTarget(), output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
   const picture = new CanvasSource(canvas, { codec: 'avc', bitrate: rate, keyFrameInterval: 2 }), sound = new AudioBufferSource({ codec: 'aac', bitrate: 192000 });
   output.addVideoTrack(picture, { frameRate: fps }); output.addAudioTrack(sound);

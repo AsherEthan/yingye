@@ -174,7 +174,7 @@ document.addEventListener('drop', async event => {
   render();
 });
 document.addEventListener('keydown', event => {
-  if (!event.ctrlKey || $('modal').open || isBusy()) return;
+  if (!(event.ctrlKey || event.metaKey) || $('modal').open || isBusy()) return;
   const typing = event.target.matches('input,textarea');
   if (event.key === 's') { event.preventDefault(); flush().then(ok => ok && toast('已保存到本机')); }
   if (!typing && S.view === 'edit' && event.key === 'z') { event.preventDefault(); (event.shiftKey ? redo : undo)(); render(); }
@@ -190,6 +190,6 @@ window.studio.onFlush(flush);
     await library.load(); await queue.restore();
   } catch (error) { report(error); }
   render();
-  if (S.info.exportMoved) toast('原来的导出位置在这台电脑上用不了，已改到「文档\\映页\\导出成品」。可以在设置里更改。', 9000);
+  if (S.info.exportMoved) toast('原来的导出位置在这台电脑上用不了，已改到「文档」里的「映页/导出成品」。可以在设置里更改。', 9000);
   document.body.dataset.ready = '1';
 })();

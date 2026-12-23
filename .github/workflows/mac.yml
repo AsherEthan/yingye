@@ -1,0 +1,63 @@
+# 在 GitHub 的 Mac 上打包，并用打好的成品跑全部检查。
+name: Mac 版
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: apple-silicon }
+          - { os: macos-15-intel, name: intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - id: voice
+        uses: actions/cache@v6
+        with: { path: desktop/voice, key: kokoro-423bfb9 }
+      - name: 下载离线语音
+        if: steps.voice.outputs.cache-hit != 'true'
+        run: |
+          git lfs install
+          git clone https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_1 voice
+          git -C voice checkout 423bfb9ccd6a66115a76602a9630ffea265ae176
+          rm -rf voice/.git voice/.gitattributes
+          echo "99db0bc8fd0c5033d249fe922db16768b71b4a6b26cfd93d206fbf66c76efb5f  voice/model.onnx" | shasum -a 256 -c
+      - run: npm ci
+      - run: npm run bundle
+      - run: npm test
+      - name: 打包
+        run: node scripts/pack.cjs mac dmg
+      - name: 从安装盘取出软件
+        run: |
+          mkdir -p "$RUNNER_TEMP/disk" "$RUNNER_TEMP/别人 的电脑"
+          hdiutil attach release/mac/yingye-mac-${{ matrix.name }}.dmg -nobrowse -mountpoint "$RUNNER_TEMP/disk"
+          ls -la "$RUNNER_TEMP/disk"
+          ditto "$RUNNER_TEMP/disk/映页.app" "$RUNNER_TEMP/别人 的电脑/映页.app"
+          hdiutil detach "$RUNNER_TEMP/disk"
+          codesign --verify --deep --strict "$RUNNER_TEMP/别人 的电脑/映页.app"
+          /usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$RUNNER_TEMP/别人 的电脑/映页.app/Contents/Info.plist"
+          file "$RUNNER_TEMP/别人 的电脑/映页.app/Contents/MacOS/映页"
+          echo "YINGYE_EXE=$RUNNER_TEMP/别人 的电脑/映页.app/Contents/MacOS/映页" >> "$GITHUB_ENV"
+      - name: 用成品跑窗口检查
+        run: |
+          bad=0
+          for t in e2e e2e-safety e2e-ai e2e-minimax e2e-queue e2e-video; do
+            echo "== $t"; node tests/$t.cjs "$RUNNER_TEMP/shots/$t" || bad=1
+          done
+          exit $bad
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots-${{ matrix.name }}, path: "${{ runner.temp }}/shots", retention-days: 3 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: dmg-${{ matrix.name }}, path: desktop/release/mac/*.dmg, retention-days: 3, compression-level: 0 }

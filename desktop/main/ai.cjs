@@ -32,7 +32,8 @@ const PROMPT = [
 const ARGS = ['-p', '--safe-mode', '--setting-sources', 'user', '--no-session-persistence', '--system-prompt-snapshot', 'off',
   '--system-prompt', PROMPT, '--strict-mcp-config', '--disable-slash-commands', '--permission-mode', 'dontAsk', '--output-format', 'json', '--tools', ''];
 const isFile = f => !!fs.statSync(f, { throwIfNoEntry: false })?.isFile();
-const findExe = () => [path.join(os.homedir(), '.local', 'bin'), ...(process.env.PATH || '').split(path.delimiter)].filter(d => path.isAbsolute(d)).map(d => path.join(d, 'claude.exe')).find(isFile) || '';
+// 从 Mac 的访达打开时 PATH 里没有 Homebrew 的目录，补上。
+const findExe = () => [path.join(os.homedir(), '.local', 'bin'), ...(process.platform === 'darwin' ? ['/opt/homebrew/bin', '/usr/local/bin'] : []), ...(process.env.PATH || '').split(path.delimiter)].filter(d => path.isAbsolute(d)).map(d => path.join(d, process.platform === 'win32' ? 'claude.exe' : 'claude')).find(isFile) || '';
 
 function run(exe, args, input, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -69,7 +70,7 @@ function createAi({ dir, fetch, secret, exe = findExe(), runner = run, hosts = {
   try { conf = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
   const mine = id => conf.services?.[id] || {}, baseOf = id => mine(id).base || hosts[id] || SERVICES[id].base;
   const key = id => { try { return mine(id).key ? secret.decrypt(Buffer.from(mine(id).key, 'base64')) : ''; } catch { return ''; } };
-  // 换了电脑或 Windows 账户，密钥解不开，就当没连过。
+  // 换了电脑或系统账户，密钥解不开，就当没连过。
   const linked = id => !!SERVICES[id] && !!mine(id).linked && (!mine(id).key || !!key(id));
   const use = () => conf.use === LOCAL && exe || linked(conf.use) ? conf.use : exe && !conf.use ? LOCAL : '';
   const waitOf = () => WAITS.includes(conf.wait) ? conf.wait : 120;

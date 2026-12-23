@@ -10,3 +10,5 @@ fs.writeFileSync(path.join(__dirname, '../renderer/icons.js'), '// 由 scripts/i
 const { Resvg } = require('node:module').createRequire(path.join(__dirname, '../../design/fig-builder/package.json'))('@resvg/resvg-js');
 const logo = fs.readFileSync(path.join(__dirname, '../renderer/logo.svg'), 'utf8');
 fs.writeFileSync(path.join(__dirname, '../renderer/icon.png'), new Resvg(logo, { fitTo: { mode: 'width', value: 256 } }).render().asPng());
+// Mac 图标要在四周留白，和系统里其他图标一样大。
+fs.writeFileSync(path.join(__dirname, '../renderer/icon-mac.png'), new Resvg(logo.replace('viewBox="0 0 34 34"', 'viewBox="-4.13 -4.13 42.26 42.26"'), { fitTo: { mode: 'width', value: 1024 } }).render().asPng());

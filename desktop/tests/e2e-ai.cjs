@@ -6,7 +6,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yingye-ai-')), shots = proce
 let app, page, server;
 async function start() {
   const flags = ['--disable-gpu', '--disable-accelerated-video-encode', '--disable-accelerated-video-decode'];
-  app = await _electron.launch({ executablePath: process.env.YINGYE_EXE || require('electron'), args: process.env.YINGYE_EXE ? flags : [...flags, path.join(__dirname, '..')], env: { SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP, USERPROFILE: process.env.USERPROFILE, APPDATA: process.env.APPDATA, LOCALAPPDATA: process.env.LOCALAPPDATA, PATH: path.join(process.env.SystemRoot, 'System32'), YINGYE_HOME: home, YINGYE_AI: server.host } });
+  app = await _electron.launch({ executablePath: process.env.YINGYE_EXE || require('electron'), args: process.env.YINGYE_EXE ? flags : [...flags, path.join(__dirname, '..')], env: { ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOME', 'TMPDIR', 'USER'].filter(k => process.env[k]).map(k => [k, process.env[k]])), PATH: process.platform === 'win32' ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin:/bin', YINGYE_HOME: home, YINGYE_AI: server.host } });
   page = await app.firstWindow(); page.setDefaultTimeout(8000); page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text())); await page.waitForSelector('body[data-ready]');
 }
 const act = (name, arg) => page.locator(`[data-act="${name}"]${arg === undefined ? '' : `[data-arg="${arg}"]`}`).first().click(), ok = () => page.locator('#modal .btn.primary').click(), closed = () => page.waitForFunction(() => !document.getElementById('modal').open);
@@ -16,6 +16,7 @@ const toast = text => page.waitForSelector(`#toast >> text=${text}`), link = nam
   try {
     server = await fake.start(); fs.mkdirSync(path.join(home, 'data'), { recursive: true }); fs.writeFileSync(path.join(home, 'data', 'settings.json'), JSON.stringify({ exportRoot: 'Q:\\别人的盘\\导出成品' })); await start();
     await step('旧电脑的导出位置不存在时，自动改用本机的，并说明', async () => { await toast('原来的导出位置'); assert.equal(await page.evaluate(async () => (await window.studio.info()).value.settings.exportRoot), path.join(home, 'exports')); });
+    if (process.platform === 'darwin') await step('Mac 有菜单，复制粘贴快捷键能用', async () => { assert.deepEqual(await app.evaluate(({ Menu }) => ['copy', 'paste', 'quit'].filter(r => !Menu.getApplicationMenu().items.some(m => m.submenu.items.some(i => i.role === r)))), []); });
     await step('字体用软件自带的，不靠系统', async () => { assert.deepEqual(await page.evaluate(async () => (await document.fonts.load('900 80px "Noto Sans SC"', '字')).map(f => f.status)), ['loaded']); });
     await step('没连过时点「AI 写稿」直接到设置；填错会说明', async () => {
       await page.fill('#f-title', '早起'); await page.fill('#f-body', '早起半小时，先做最难的事。'); await act('makePost'); await act('ai'); await page.waitForSelector('#set-ai:visible'); await shot('1-还没连接');

@@ -26,7 +26,7 @@ function readSettings() {
   const defaults = { exportRoot: home ? path.join(home, 'exports') : path.join(app.getPath('documents'), '映页', '导出成品'), platforms: ORDER, lastProject: '' };
   let saved; try { saved = { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) }; } catch { return defaults; }
   // 作品数据从别的电脑拷来时，里面记的盘符或用户目录这里可能没有，改用这台电脑的默认位置。
-  try { fs.mkdirSync(saved.exportRoot, { recursive: true }); fs.accessSync(saved.exportRoot, fs.constants.W_OK); } catch { saved.exportRoot = defaults.exportRoot; exportMoved = true; }
+  try { if (!path.isAbsolute(saved.exportRoot)) throw new Error('别的系统的路径'); fs.mkdirSync(saved.exportRoot, { recursive: true }); fs.accessSync(saved.exportRoot, fs.constants.W_OK); } catch { saved.exportRoot = defaults.exportRoot; exportMoved = true; }
   return saved;
 }
 function writeSettings(patch) {
@@ -175,7 +175,12 @@ else {
     ai = createAi({ dir: app.getPath('userData'), fetch: (...args) => session.fromPartition('ai').fetch(...args), secret, ...(home && { exe: '', hosts: process.env.YINGYE_AI ? { deepseek: process.env.YINGYE_AI } : {} }) });
     // 单独的联网通道，只给配音用；界面自己的联网仍然全部拦下。测试时可换成本机的假服务。
     minimax = createMinimax({ dir: app.getPath('userData'), fetch: (...args) => session.fromPartition('minimax').fetch(...args), host: home && process.env.YINGYE_MINIMAX, secret });
-    Menu.setApplicationMenu(null);
+    // Mac 的复制、粘贴、退出快捷键都挂在菜单上，不能去掉。
+    Menu.setApplicationMenu(process.platform !== 'darwin' ? null : Menu.buildFromTemplate([
+      { label: '映页', submenu: [{ role: 'about', label: '关于映页' }, { type: 'separator' }, { role: 'hide', label: '隐藏映页' }, { role: 'hideOthers', label: '隐藏其他' }, { type: 'separator' }, { role: 'quit', label: '退出映页' }] },
+      { label: '编辑', submenu: [{ role: 'undo', label: '撤销' }, { role: 'redo', label: '重做' }, { type: 'separator' }, { role: 'cut', label: '剪切' }, { role: 'copy', label: '拷贝' }, { role: 'paste', label: '粘贴' }, { role: 'pasteAndMatchStyle', label: '粘贴为纯文字' }, { role: 'selectAll', label: '全选' }] },
+      { label: '窗口', submenu: [{ role: 'minimize', label: '最小化' }, { role: 'zoom', label: '缩放' }, { role: 'togglefullscreen', label: '全屏' }] }
+    ]));
     session.defaultSession.setPermissionRequestHandler((_, __, callback) => callback(false));
     // 制作过程不需要联网，连同界面自身的请求一起拦下。
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_, callback) => callback({ cancel: true }));
