@@ -9,7 +9,7 @@ Windows 和 Mac 桌面工具：贴一篇文案，做成竖版视频，或小红�
 | 电脑 | 下载哪个 | 系统要求 |
 | --- | --- | --- |
 | Windows | `yingye-windows-x64.zip` | 64 位的 Windows 10 或 11 |
-| Mac，苹果芯片（M 系列） | 还在测试，稍后提供 | macOS 13 或更新 |
+| Mac，苹果芯片（M 系列） | `yingye-mac-apple-silicon.dmg` | macOS 13 或更新 |
 | Mac，Intel 芯片 | `yingye-mac-intel.dmg` | macOS 13 或更新 |
 
 - **Windows**：全部解压后双击「映页.exe」，不用安装。提示「未知发布者」时，点「更多信息」→「仍要运行」。
