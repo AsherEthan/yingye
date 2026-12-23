@@ -6,7 +6,7 @@ const mod = { exports: {} }; new Function('module', 'exports', 'require', code)(
 const wide = (text, size) => [...text].reduce((n, c) => n + (/[\u2E80-\uFFEF]/u.test(c) ? 1 : .56) * size, 0);
 function paper(report) {
   let m = { x: 0, k: 1 }; const stack = [], own = { font: '10px x', textAlign: 'left' }; const size = () => +own.font.match(/([\d.]+)px/)[1];
-  const fn = { save: () => stack.push({ ...m }), restore: () => { m = stack.pop(); }, translate: x => { m.x += x * m.k; }, scale: x => { m.k *= x; }, setTransform: () => { m = { x: 0, k: 1 }; }, measureText: t => ({ width: wide(t, size()) }), createLinearGradient: () => ({ addColorStop() {} }),
+  const fn = { save: () => stack.push({ ...m }), restore: () => { m = stack.pop(); }, translate: x => { m.x += x * m.k; }, scale: x => { m.k *= x; }, setTransform: (a = 1, b, c, d, e = 0) => { m = { x: e, k: a }; }, measureText: t => ({ width: wide(t, size()) }), createLinearGradient: () => ({ addColorStop() {} }),
     fillText(t, x, y, max) { assert.ok(Number.isFinite(x) && Number.isFinite(y), '坐标无效：' + t); const w = Math.min(max || 1e9, wide(t, size())) * m.k, from = m.x + x * m.k - (own.textAlign === 'center' ? w / 2 : 0); report(t, from, from + w); } };
   return new Proxy(own, { get: (o, k) => k in fn ? fn[k] : k in o ? o[k] : () => {}, set: (o, k, v) => { if (typeof v === 'number') assert.ok(!Number.isNaN(v), k + ' 是 NaN'); o[k] = v; return true; } });
 }
@@ -27,4 +27,10 @@ test('片名和旁白特别长、有长网址时会缩小换行，不裁掉', ()
   const long = '这是一个特别特别长的片名一直写到四十个字看看会不会超出画面边缘被裁掉一部分文字啊';
   assert.deepEqual(run({ title: long, speed: 1, shots: [{ text: long.repeat(4) + '。', scene: 'statement', words: [] }, { text: 'https://example.com/' + 'a'.repeat(90), scene: 'statement', words: [] }] }, '长文字'), []);
   assert.doesNotThrow(() => { run({ title: '   ', speed: 1, shots: [{ text: '好。', scene: 'statement', words: [] }] }, '空片名'); cover(paper(() => {}), '   '); });
+});
+
+test('封面每种样子、每种比例都不把字画出去；自己断的行照办', () => {
+  for (const look of ['disc', 'red', 'night', 'paper', 'photo']) for (const [width, height] of [[1080, 1920], [1080, 1440], [1080, 1080], [1440, 1080]]) for (const title of ['短', '一个比较长的片名大概有二十个字左右吧', '第一行\n第二行写长一点\n第三行', '字'.repeat(60), ' ']) {
+    const ctx = paper((text, a, b) => assert.ok(a >= -1 && b <= width + 1, `${look} ${width}×${height}「${text}」${Math.round(a)}~${Math.round(b)}`)); assert.doesNotThrow(() => cover(ctx, title, { width, height, look, image: { width: 800, height: 600 } }), look + title);
+  }
 });

@@ -124,23 +124,59 @@ const sentences = paragraph => (paragraph.match(/(?:[^。！？!?.…]|\.(?!\s|$
   // 单独的表情或符号不能朗读，跟着前一句走，不丢掉。
   .reduce((list, s) => { if (spoken(s) || !list.length) list.push(s); else list[list.length - 1] += s; return list; }, []);
 
+// 稿子里常带 Markdown 排版符号，不能念出来，也不该出现在画面上。--- 和小标题表示换了一节，朗读时多停一会儿。
+const RULE = /^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,}|={3,}|—{2,})\s*$/u, HEAD_LINE = /^\s{0,3}#{1,6}\s+/;
+const tidyLine = line => line.replace(HEAD_LINE, '').replace(/^\s*(?:>\s?)+/, '').replace(/^\s*[-*+]\s+(?=\S)/, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]+)\]\([^)\s]*\)/g, '$1').replace(/(\*\*|__|~~|`)(?=\S)(.+?)\1/g, '$2').replace(/"([^"\n]+)"/g, '“$1”');
+// 第一行写成「# 标题」时当作片名，不再念一遍。
+function topTitle(text) { const lines = String(text ?? '').replace(/\r\n?/g, '\n').trim().split('\n'), title = HEAD_LINE.test(lines[0]) && spoken(lines.slice(1).join('')) ? tidyLine(lines[0]).trim() : ''; return { title, rest: title ? lines.slice(1).join('\n') : lines.join('\n') }; }
+const tidy = text => topTitle(text).rest.split('\n').filter(l => !RULE.test(l)).map(tidyLine).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
 function buildShots(text) {
-  const paragraphs = String(text ?? '').replace(/\r\n?/g, '\n').split(/\n+/).map(s => s.trim()).filter(Boolean)
-    .reduce((list, p) => { if (spoken(p)) list.push(p); else if (list.length && PICTURE.test(p)) list[list.length - 1] += p; PICTURE.lastIndex = 0; return list; }, []).map(sentences);
+  const parts = new Set(), lines = topTitle(text).rest.split('\n').flatMap(l => RULE.test(l) ? [null] : HEAD_LINE.test(l) ? [null, tidyLine(l)] : [tidyLine(l)]).map(l => l && l.trim()).filter(l => l !== '');
+  const kept = []; for (const l of lines) if (l === null) { if (kept.length) parts.add(kept.length - 1); } else if (spoken(l)) kept.push(l); else if (kept.length && PICTURE.test(l)) kept[kept.length - 1] += l;
+  PICTURE.lastIndex = 0;
+  const paragraphs = kept
+    .map(sentences);
   // 段首有一句不带逗号的短句，且至少两段如此，就当作分点标题。
   const isHead = p => p.length > 1 && spoken(p[0]) <= 24 && !/[，,：:；;]/u.test(p[0]);
   const heads = paragraphs.filter(isHead).length, chapters = heads >= 2;
   let n = 0;
   const shots = [];
-  for (const p of paragraphs) { p.forEach((s, i) => {
+  for (const [k, p] of paragraphs.entries()) { p.forEach((s, i) => {
     if (chapters && i === 0 && isHead(p)) shots.push({ text: s, scene: 'chapter', words: [String(++n), strip(s)] });
     else if (chapters && n === 0 && /[：:]$/u.test(s)) shots.push({ text: s, scene: 'lead', words: [strip(s), String(heads)] });
     else shots.push(...shotsOf(s));
-  }); if (shots.length) shots.at(-1).stop = true; }
+  }); if (shots.length) { shots.at(-1).stop = true; if (parts.has(k) && k < paragraphs.length - 1) shots.at(-1).part = true; } }
   return shots.map(s => ({ id: newId(), ...s, words: s.words.map(strip).filter(Boolean) }));
 }
-function createVideo(text, { title = '', voice = 'm1', speed = 1, music = true } = {}) {
-  return { text, title, voice, speed, music, shots: buildShots(text) };
+// 讲述方式：一套参数，用户可以在设置里改、也可以自己加。line、stop、part 是句子、段落、换节之间听到的停顿秒数。
+// 选用时把参数抄进作品，之后改设置不影响做好的片子。早先做的片子没有 flow，仍按原来的方式配。
+const PACES = {
+  calm: { name: '沉下来讲', hint: '慢，停顿长，适合观点和感悟', speed: .92, line: .55, stop: .95, part: 1.55, mood: 'calm', pitch: 0, level: 1 },
+  talk: { name: '自然讲解', hint: '不急不慢，适合评论和知识', speed: .95, line: .5, stop: .85, part: 1.4, mood: '', pitch: 0, level: 1 },
+  brisk: { name: '明快', hint: '节奏紧，适合资讯和清单', speed: 1.1, line: .45, stop: .7, part: 1.05, mood: '', pitch: 0, level: 1 }
+};
+const MOODS = { calm: '平静', happy: '高兴', sad: '低沉', angry: '严厉', surprised: '惊讶', fluent: '生动' };
+// 设置里存的讲述方式先过一遍：超出范围的收回来，缺的补默认，内置的几种始终都在。
+function cleanStyles(list) {
+  const out = {}, num = (x, min, max, or, by) => { const n = typeof x === 'number' && Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : or; return Math.round(n * by) / by; };
+  for (const id of Object.keys(PACES)) out[id] = { id, ...PACES[id] };
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x.id !== 'string' || !(Object.hasOwn(PACES, x.id) || /^my-[a-z0-9]{1,20}$/.test(x.id)) || (!out[x.id] && Object.keys(out).length >= 20)) continue;
+    const base = PACES[x.id] || PACES.talk;
+    out[x.id] = { id: x.id, name: (typeof x.name === 'string' && x.name.trim().slice(0, 12)) || base.name, hint: PACES[x.id]?.hint || '', speed: num(x.speed, .7, 1.3, base.speed, 100), line: num(x.line, .2, 1.5, base.line, 100), stop: num(x.stop, .2, 3, base.stop, 100), part: num(x.part, .2, 4, base.part, 100), mood: x.mood === '' || Object.hasOwn(MOODS, x.mood) ? x.mood : base.mood, pitch: num(x.pitch, -6, 6, 0, 1), level: num(x.level, 0, 2, 1, 10) };
+  }
+  return Object.values(out);
+}
+const styleFor = s => ({ pace: s.id, speed: s.speed, flow: 1, mood: s.mood, pitch: s.pitch, level: s.level, gaps: { line: s.line, stop: s.stop, part: s.part } });
+// 作品现在用的是哪一种；参数和设置里对不上就是 own，早先的片子是空。
+function paceOf(video, styles = Object.fromEntries(cleanStyles().map(s => [s.id, s]))) {
+  if (!video.flow) return '';
+  const same = s => s && s.speed === video.speed && s.mood === (video.mood || '') && s.pitch === (video.pitch || 0) && s.level === (video.level ?? 1) && !!video.gaps && ['line', 'stop', 'part'].every(k => s[k] === video.gaps[k]);
+  return same(styles[video.pace]) ? video.pace : Object.keys(styles).find(k => same(styles[k])) || 'own';
+}
+function createVideo(text, { title = '', voice = 'm1', speed = 1, music = true, flow, mood, pace, pitch, level, gaps } = {}) {
+  return { text, title: title || topTitle(text).title.slice(0, 40), voice, speed, music, ...(flow && { flow, mood: mood || '', ...(gaps && { pace, pitch: pitch || 0, level: level ?? 1, gaps }) }), shots: buildShots(text) };
 }
 
 // 有照片时，开头和大字镜头改用照片，其余图形画面保留。
@@ -153,16 +189,57 @@ function usePhotos(shots, assetIds) {
 // 有句末标点才断开朗读；一句话分成几个画面时，仍然一口气读完。
 // 太长的一句在分镜处换气，语音引擎一次读不了太长。
 const BREATH = 150;
-function runsOf(shots) {
-  const runs = [];
+const ENDS = /[。！？!?.…：:][”’"」』）)]*\s*$/u;
+const asVideo = x => Array.isArray(x) ? { shots: x } : x, cloud = video => String(video.voice || '').startsWith('mm:');
+// 旁白里的「｜」表示停一下。存的时候和文字分开，字幕、核对和发布文案里都不会出现。
+const REST = .4;
+const rawOf = shot => { let out = '', from = 0; for (const at of shot.rests || []) { out += shot.text.slice(from, at) + '｜'; from = at; } return out + shot.text.slice(from); };
+function setRaw(shot, raw) { let text = ''; const rests = []; for (const c of raw) if (c === '｜') rests.push(text.length); else text += c; shot.text = text; if (rests.length) shot.rests = rests; else delete shot.rests; return shot; }
+const tail = shot => (shot.rests || []).filter(at => !spoken(shot.text.slice(at))).length * REST;
+// 这个镜头念完之后多停几秒：换节最长，换段其次，句子之间最短。手动定过的以手动为准。
+const breakOf = s => s.part ? 'part' : s.stop ? 'stop' : ENDS.test(s.text.replace(PICTURE, '')) ? 'line' : '';
+function restAfter({ shots, flow, gaps }, i) {
+  const s = shots[i], kind = breakOf(s); if (typeof s.hold === 'number') return s.hold + tail(s);
+  if (gaps) return (kind ? gaps[kind] - .3 : 0) + tail(s);
+  const base = { part: 1.1, stop: .55, line: .2 }[kind] || 0;
+  return (base ? (base + ({ chapter: .15, shift: .25, reveal: .2 }[s.scene] || 0)) * (flow || 1) : 0) + tail(s);
+}
+// say 是真正送去朗读的内容：文字和停顿秒数交替排列。开头结尾不留停顿，停顿两边都要有能念的字。
+function saying(list) {
+  const out = [];
+  for (const x of list) {
+    if (typeof x === 'number') { if (x > 0 && out.length) { if (typeof out.at(-1) === 'number') out[out.length - 1] += x; else out.push(x); } }
+    else if (!spoken(x)) { if (typeof out.at(-1) === 'string') out[out.length - 1] += x; else if (out.length) out[out.length - 2] += x; }
+    else if (typeof out.at(-1) === 'string') out[out.length - 1] += x; else out.push(x);
+  }
+  if (typeof out.at(-1) === 'number') out.pop();
+  return out.map(x => typeof x === 'number' ? Math.round(Math.min(10, x) * 100) / 100 : x).filter(x => typeof x === 'string' || x >= .05);
+}
+function pieces(shot) { const out = []; let from = 0; for (const at of shot.rests || []) { out.push(shot.text.slice(from, at), REST); from = at; } return [...out, shot.text.slice(from)]; }
+// MiniMax 能连着念几段，语气才接得上：短段并到一起，换节、换语气时才断开。本机语音没有逐词时间，仍一句一句念。
+function runsOf(source) {
+  const video = asVideo(source), { shots, flow } = video, whole = !!flow && cloud(video), moodOf = s => cloud(video) ? s.mood ?? video.mood ?? '' : '', runs = [];
   let open = null;
   shots.forEach((shot, i) => {
-    if (!open) runs.push(open = { text: '', shots: [] });
-    open.shots.push({ i, from: open.text.length });
-    open.text += shot.text;
-    if (shot.stop || spoken(open.text) > BREATH || /[。！？!?.…：:][”’"」』）)]*\s*$/u.test(shot.text.replace(PICTURE, ''))) open = null;
+    if (open && open.mood !== moodOf(shot)) open = null;
+    if (!open) runs.push(open = { text: '', shots: [], say: [], mood: moodOf(shot), take: '' });
+    open.shots.push({ i, from: open.text.length }); open.text += shot.text; open.say.push(...pieces(shot)); if (shot.take) open.take += `${open.shots.length}:${shot.take} `;
+    const n = spoken(open.text), end = ENDS.test(shot.text.replace(PICTURE, ''));
+    if (whole ? shot.part || (shot.stop && n >= 60) || (end && n >= 120) || n > 200 : shot.stop || n > BREATH || end) open = null;
   });
+  for (const r of runs) { r.say = saying(r.say); if (flow) r.say = r.say.map(x => typeof x === 'string' ? x.replace(/["*`~]|^[#>\s]+/g, '').replace(/\s*[=＝]\s*/g, '等于') : x); }
   return runs;
+}
+// 发给 MiniMax 的样子。文案里自带的括号和停顿标记当普通文字，只有「｜」换成的停顿才是指令。
+const wire = say => say.map(x => typeof x === 'number' ? `<#${x}#>` : readable(x).replace(/<#[^#]*#>/g, '，').replace(/\(/g, '（').replace(/\)/g, '）')).join('');
+// 还没配音时按语速估算时长。
+const guess = (run, speed) => { const duration = spoken(run.text) / (4.7 * speed) + .3 + run.say.reduce((n, x) => n + (typeof x === 'number' ? x : 0), 0); return { duration, start: 0, end: duration, pauses: [], rough: true }; };
+// 配好之后量一量：整片每秒几个字，哪几个镜头念得太赶。
+function measure(source, line) {
+  const { shots } = asVideo(source), fast = []; let n = 0, time = 0;
+  line.shots.forEach((l, i) => { const k = spoken(shots[i].text); if (!k) return; const first = shots[i].text.search(/[\p{L}\p{N}]/u), long = l.spokenEnd - l.times[Math.max(0, first)]; n += k; if (k >= 6 && k / Math.max(.1, long) > 7) fast.push(i + 1); });
+  for (const s of line.shots) time += s.end - s.start;
+  return { pace: n / Math.max(1, time - TAIL), fast };
 }
 
 // 把每个字对到录音里的时间。先用标点处的停顿定位，中间按音节数均分。
@@ -204,9 +281,29 @@ function align(text, { duration, start = 0, end = duration, pauses = [] }) {
 }
 
 // 有逐词时间戳时直接用：两边的字按最长公共部分对上，没对上的（如数字读法不同）在前后之间按音节均分。
-function alignWords(text, words, { start, end }) {
+// 配音服务给的字词时间常比录音早 0.2 到 0.6 秒，停顿也算进了后一个字。
+// 标点处以录音里真正安静的那一段为准，中间的字按比例挪过去。
+function settle(words, { start, end, pauses = [] }) {
+  const heard = w => /[\p{L}\p{N}]/u.test(w.text), said = words.filter(heard); if (!said.length) return words;
+  const still = pauses.reduce((out, p) => { const last = out.at(-1); if (last && p.start - last.end < .04) last.end = p.end; else out.push({ ...p }); return out; }, []).filter(p => p.end - p.start >= .12 && p.start > start && p.end < end);
+  const head = w => Math.max(w.start, w.end - .2 * [...w.text].length), marks = [[head(said[0]), start]]; let used = 0;
+  words.forEach((w, i) => {
+    if (heard(w) || !i || !heard(words[i - 1])) return;
+    const next = words.slice(i).find(heard); if (!next) return;
+    const e = words[i - 1].end, fit = p => p.end - p.start - Math.abs(p.start - e - .2);
+    const hit = still.filter(p => p.start >= used && p.start > e - .12 && p.start < e + .6).sort((a, b) => fit(b) - fit(a))[0];
+    if (hit) { used = hit.end; marks.push([e, hit.start], [Math.max(e, head(next)), hit.end]); }
+  });
+  marks.push([said.at(-1).end, end]);
+  const line = marks.filter((m, i) => !i || (m[0] >= marks[i - 1][0] && m[1] >= marks[i - 1][1]));
+  const put = (t, late) => { let k = 0; while (k < line.length - 2 && (late ? t >= line[k + 1][0] : t > line[k + 1][0])) k++; const [a, b] = [line[k], line[k + 1]]; return b[0] - a[0] < .001 ? (late ? b[1] : a[1]) : a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (t - a[0]) / (b[0] - a[0]))); };
+  return words.map(w => heard(w) ? { ...w, start: put(head(w), true), end: put(w.end, false) } : w).map((w, i, all) => heard(w) ? w : { ...w, start: all[i - 1]?.end ?? start, end: all[i - 1]?.end ?? start });
+}
+function alignWords(text, given, clip) {
+  const { start, end } = clip;
   // 时间超出录音、前后倒着走或只盖住一小半，说明这份时间不可信，改用停顿推算。
-  if (words.some((w, i) => w.start > end + .3 || w.end > end + .8 || (i && w.start < words[i - 1].start - .05)) || !(words.at(-1)?.end > start + (end - start) * .6)) return null;
+  if (given.some((w, i) => w.start > end + .3 || w.end > end + .8 || (i && w.start < given[i - 1].start - .05)) || !(given.at(-1)?.end > start + (end - start) * .6)) return null;
+  const words = settle(given, clip);
   const fit = t => Math.min(end, Math.max(start, t));
   const a = [...text.matchAll(/[\p{L}\p{N}]/gu)].map(m => ({ i: m.index, c: m[0].toLowerCase() }));
   const b = words.flatMap(w => { const cs = [...w.text].filter(c => /[\p{L}\p{N}]/u.test(c)); return cs.map((c, k) => ({ c: c.toLowerCase(), t: fit(w.start + (w.end - w.start) * k / cs.length), z: fit(w.start + (w.end - w.start) * (k + 1) / cs.length) })); });
@@ -284,22 +381,36 @@ function captions(text, max = 14) {
 }
 
 // clips[i] 是第 i 段朗读：{duration, start, end, pauses}。返回每个镜头的起止和逐字时间。
-function timeline(shots, clips) {
-  const runs = runsOf(shots), out = [];
-  let clock = .25;
-  const audio = runs.map((run, r) => {
+function timeline(source, clips) {
+  const video = asVideo(source), { shots, flow, gaps } = video, runs = runsOf(video), out = [];
+  let clock = .25, gap = GAP;
+  const audio = runs.flatMap((run, r) => {
     const clip = clips[r], times = (clip.words && alignWords(run.text, clip.words, clip)) || align(run.text, clip), at = clock - clip.start, begin = clock;
+    const edges = run.shots.map(({ from }) => from + Math.max(0, run.text.slice(from).search(/[\p{L}\p{N}]/u)));
+    // 段内的停顿在本机拉长或缩短，不用重新配音。只动两句之间本来就安静的地方。
+    const cuts = [], quiet = [];
+    run.shots.slice(0, -1).forEach(({ i }, k) => {
+      const fixed = typeof shots[i].hold === 'number', rest = restAfter(video, i); if (!fixed && !(flow && (rest || (gaps && breakOf(shots[i]))))) return;
+      const t = times[edges[k + 1]], said = [...run.text.slice(0, run.shots[k + 1].from).matchAll(/[\p{L}\p{N}]/gu)].at(-1), near = clip.pauses.filter(p => p.end > (said ? times[said.index] : t - .3) && p.start < t + .2 && p.start >= (cuts.at(-1)?.b ?? 0)).sort((a, b) => b.end - b.start - a.end + a.start)[0];
+      if (!near && !fixed && !clip.rough) return;
+      const p = near || { start: t, end: t }, more = rest + .3 - (p.end - p.start), mid = (p.start + p.end) / 2, less = Math.min(-more, p.end - p.start - .12) / 2;
+      quiet[k] = p.start; if (more > .04) cuts.push({ a: mid, b: mid, gap: more }); else if (less > .02) cuts.push({ a: mid - less, b: mid + less, gap: 0 });
+    });
+    const put = t => { let moved = 0; for (const c of cuts) { if (t >= c.b) moved += c.gap - (c.b - c.a); else if (t > c.a) return at + c.a + moved; else break; } return at + t + moved; };
     run.shots.forEach(({ i, from }, k) => {
       const next = run.shots[k + 1], to = next ? next.from : run.text.length;
-      const lead = Math.max(0, run.text.slice(from).search(/[\p{L}\p{N}]/u));
-      out[i] = { start: k ? at + times[from + lead] - .06 : begin, times: Array.from(times.slice(from, to), t => at + t), spokenEnd: at + (next ? times[to] : clip.end) };
+      out[i] = { start: k ? put(times[edges[k]]) - .06 : begin, times: Array.from(times.slice(from, to), put), spokenEnd: next ? put(quiet[k] ?? times[to]) : put(clip.end) };
     });
     // 小标题和刚揭晓的结论多停一拍，让人看清。
-    clock = at + clip.end + GAP + ({ chapter: .2, shift: .45, reveal: .35 }[shots[run.shots.at(-1).i].scene] || 0);
-    return { at, run: r };
+    const last = run.shots.at(-1).i;
+    clock = put(clip.end) + (gap = flow || typeof shots[last].hold === 'number' ? restAfter(video, last) + .3 : GAP + ({ chapter: .2, shift: .45, reveal: .35 }[shots[last].scene] || 0) + tail(shots[last]));
+    // 每一截：录音里 from 到 to 这部分，放在时间轴的 at + from 处。
+    let from = 0, moved = 0; const parts = [];
+    for (const c of cuts) { parts.push({ at: at + moved, run: r, from, to: c.a }); moved += c.gap - (c.b - c.a); from = c.b; }
+    return cuts.length ? [...parts, { at: at + moved, run: r, from, to: clip.duration }] : [{ at, run: r }];
   });
   out.forEach((s, i) => { s.start = i ? s.start - (shots[i].text && out[i - 1].spokenEnd < s.start ? Math.min(.18, (s.start - out[i - 1].spokenEnd) / 2) : 0) : 0; });
-  const duration = clock - GAP + TAIL;
+  const duration = clock - gap + TAIL;
   out.forEach((s, i) => { s.end = out[i + 1]?.start ?? duration; });
   return { shots: out, audio, duration };
 }
@@ -308,7 +419,7 @@ const heading = words => { const no = /^[\p{L}\d]{1,2}$/u.test(words[0] || '') ?
 // 发布用的文案。旁白没动过就用原文，动过就以旁白为准，免得删掉的话又出现在文案里。
 function script(video) {
   const all = shots => shots.map(s => s.text).join('');
-  return video.text && all(video.shots) === all(buildShots(video.text)) ? video.text : runsOf(video.shots).map(r => r.text.trim()).filter(Boolean).join('\n');
+  return video.text && all(video.shots) === all(buildShots(video.text)) ? tidy(video.text) : runsOf(video.shots).map(r => r.text.trim()).filter(Boolean).join('\n');
 }
 // 批量粘贴的文案：用单独一行的 --- 隔开；第一行像标题就当片名。
 function splitScripts(text) {
@@ -338,4 +449,4 @@ function listen(samples, rate) {
   return { duration: samples.length / rate, start: first / 100, end: (last + 1) / 100, pauses };
 }
 
-module.exports = { alignWords, billed, heading, script, splitScripts, breakCost, wordsOf, usePhotos, readable, listen, quoted, FPS, WIDTH, HEIGHT, SCENES, buildShots, createVideo, runsOf, align, captions, timeline, srt, spoken, strip, gist, enumerate };
+module.exports = { PACES, MOODS, cleanStyles, styleFor, paceOf, rawOf, setRaw, restAfter, wire, guess, measure, topTitle, tidy, alignWords, billed, heading, script, splitScripts, breakCost, wordsOf, usePhotos, readable, listen, quoted, FPS, WIDTH, HEIGHT, SCENES, buildShots, createVideo, runsOf, align, captions, timeline, srt, spoken, strip, gist, enumerate };

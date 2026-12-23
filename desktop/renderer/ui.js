@@ -22,10 +22,12 @@ export function toast(message, ms = 3200) {
 // 导入、导出这类长操作期间锁住界面，避免中途切换作品或继续修改，把内容写到别处。
 let working = false;
 export const isBusy = () => working;
-export async function blocking(label, task) {
+// stop 给了才显示「取消」。
+export async function blocking(label, task, stop) {
   if (working) throw new Error('上一步还没有完成，请稍等。');
   const lock = on => { working = on; for (const id of ['top', 'nav', 'view']) $(id).inert = on; $('busy').hidden = !on; };
-  const say = text => { $('busytext').textContent = text; };
+  let ended = false; const quit = $('busystop'), say = (text, k) => { if (!ended) $('busytext').textContent = text; $('busybar').hidden = k === undefined; if (k !== undefined) $('busybar').firstElementChild.style.width = `${Math.round(k * 100)}%`; quit.hidden = !stop || ended || k >= 1; };
+  quit.onclick = () => { ended = true; quit.hidden = true; $('busytext').textContent = '正在停下…'; stop(); };
   lock(true); say(label);
   try { return await task(say); } finally { lock(false); }
 }

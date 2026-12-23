@@ -21,8 +21,11 @@ function createVoice({ dir, fork, wait = 60000 }) {
     });
   }
   // 同一句只合成一次，不同的句子排队，计时才准。
-  function speak(input) {
-    const key = JSON.stringify([input?.text, input?.voice, input?.speed]);
+  function speak({ text, say = [text], dict = [], voice, speed } = {}) {
+    // 本机语音不认停顿和拼音：停顿改成逗号，读法只支持换成同音字。
+    let said = say.map(x => typeof x === 'number' ? '，' : x).join('').replace(/([，。！？；：、,.!?;:][”’"」』）)]*)，/gu, '$1');
+    for (const d of dict) if (d?.from && /^[\p{Script=Han}]+$/u.test(d.to || '')) said = said.replaceAll(d.from, d.to);
+    const input = { text: said, voice, speed }, key = JSON.stringify([said, voice, speed]);
     if (!going.has(key)) { const job = line.then(() => make(input, key)); line = job.catch(() => {}); going.set(key, job); job.catch(() => {}).finally(() => going.delete(key)); }
     return going.get(key);
   }

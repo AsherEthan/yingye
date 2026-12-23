@@ -2,7 +2,7 @@
 import * as v from '../core/video.cjs';
 import * as m from '../core/model.cjs';
 import { S, commit, ensureSaved, flush } from './state.js';
-import { usual, remember, price, produce, draft, changed, listClaims, reviewVideo, confirmAll, zhPlatform } from './produce.js';
+import { styles, usualPace, rememberPace, paceStyle, usual, remember, price, produce, draft, changed, listClaims, reviewVideo, confirmAll, zhPlatform } from './produce.js';
 import { readable, visit } from './library.js';
 import { $, esc, icon, toast, modal, blocking, voiceOptions } from './ui.js';
 import { call } from './bridge.js';
@@ -17,7 +17,7 @@ export const left = () => open().length;
 export const label = () => items.length ? `批量出片 ${items.length} 支` : '批量出片';
 const minutes = s => s < 50 ? '不到 1 分钟' : `约 ${Math.ceil(s / 60)} 分钟`;
 const length = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-const seconds = video => v.spoken(video.shots.map(s => s.text).join('')) / (4.7 * video.speed) + v.runsOf(video.shots).length * .5 + 1.6;
+const seconds = video => v.timeline(video, v.runsOf(video).map(r => v.guess(r, video.speed))).duration;
 
 function save() {
   call('saveQueue', items.map(({ frozen, fresh, percent, step, ...x }) => x)).catch(error => { console.error(error); toast('出片清单没有保存成功，关闭软件后可能要重新添加。', 6000); });
@@ -63,10 +63,11 @@ export function show(root) {
   const done = items.filter(x => x.state === 'done').length;
   root.innerHTML = `<div class="page scroll">${!items.length ? `<div class="empty" style="max-width:600px;margin:40px auto">${icon('ListVideo').replace('class="i"', 'class="i big"')}<h2>一次放进多篇文案，一支支自动做成视频</h2><p class="muted">每篇会成为一个单独的作品。也可以把几个 TXT、MD、DOCX 文件直接拖进来，一个文件一支。</p><button class="btn primary" data-act="queueAdd">加入文案</button></div>`
     : `<div class="row between" style="margin-bottom:14px"><p class="muted" id="queueleft">${remaining()}</p><span class="row" style="gap:16px">${done ? `<button class="link plain" data-act="queueClear">清掉已完成的 ${done} 支</button><button class="link" data-act="openFolder" data-arg="export">${icon('FolderOpen')}打开成品文件夹</button>` : ''}</span></div>
-    ${S.info.voices.length ? '' : '<div class="note warn">还没有可用的配音。请在设置里填 MiniMax 密钥。</div>'}<div class="jobs">${items.map(row).join('')}</div><p class="muted" style="margin-top:14px">出片时可以继续做别的。核对之后再改稿，不影响正在做的这一支。移出清单不会删除作品。</p>`}</div>`;
+    ${S.info.voices.length ? '' : '<div class="note warn">还没有可用的配音。请到设置的「AI 服务」里连接 MiniMax。</div>'}<div class="jobs">${items.map(row).join('')}</div><p class="muted" style="margin-top:14px">出片时可以继续做别的。核对之后再改稿，不影响正在做的这一支。移出清单不会删除作品。</p>`}</div>`;
 }
 
-async function addScripts(scripts, { house = '', ...options }) {
+async function addScripts(scripts, { house = '', pace, ...options }) {
+  if (pace) rememberPace(pace);
   remember(options.voice);
   const failed = [], left = []; let n = 0;
   await blocking('正在拆分镜…', async say => {
@@ -85,8 +86,8 @@ async function addScripts(scripts, { house = '', ...options }) {
   return left;
 }
 const voiceFields = () => `<div class="row" style="gap:14px"><div class="field grow"><label>配音</label><select name="voice">${voiceOptions(S.info.voices, usual())}</select></div>
-  <div class="field grow"><label>语速</label><select name="speed">${[[.9, '慢一点'], [1, '正常'], [1.1, '快一点'], [1.2, '更快']].map(([k, n]) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>`;
-const options = form => ({ voice: form.elements.voice.value, speed: +form.elements.speed.value });
+  <div class="field grow"><label>讲述方式</label><select name="pace">${Object.values(styles()).map(p => `<option value="${p.id}" ${p.id === usualPace() ? 'selected' : ''}>${esc(p.name)}${p.hint ? `（${p.hint}）` : ''}</option>`).join('')}</select></div></div>`;
+const options = form => ({ voice: form.elements.voice.value, ...paceStyle(form.elements.pace.value) });
 // 从制作页贴了多篇过来：选好声音就加入。取消返回 null，否则返回没加进去的几篇。
 export async function addBatch(scripts, house = '') {
   let opts = null;

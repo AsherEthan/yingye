@@ -272,7 +272,7 @@ const SCENE = {
 const mixColor = (u, t) => ramp(u, t, .3) > .5 ? WHITE : INK;
 
 // 组合成一条片子：draw(ctx, 秒)。images: 素材编号 → 图片。
-export function film(ctx, video, line, images = new Map()) {
+export function film(ctx, video, line, images = new Map(), { burn = true } = {}) {
   // 大字镜头隔一个换成深底，避免一路浅色。
   let turn = 0;
   const night = video.shots.map(x => x.scene === 'statement' && turn++ % 2 === 1);
@@ -297,15 +297,29 @@ export function film(ctx, video, line, images = new Map()) {
     if (!opening) layer(now, 'over', u, 1);
     else write(c, poster, { x: 540, y: 850 - poster.height / 2, color: WHITE, align: 'center', show: () => 1 - ramp(t, 1.12, .18) });
     if (poster && t > 1.7 && !cover && !(before?.scene.cover && u < .3)) { type(c, 34, 700); c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = now.scene.dark?.(u) ? '#fffc' : '#15171a99'; c.fillText(video.title, LEFT, 196, WIDE); }
-    if (now.scene.caption === false) return;
+    if (now.scene.caption === false || !burn) return;
     const n = now.captions.findLastIndex(x => u >= x.t - .05), cap = now.captions[n];
     if (!cap || u > now.s.spokenEnd + .3) return;
     c.save(); c.globalAlpha = n ? 1 : ramp(u, cap.t - .05, .12); type(c, 58, 700); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = now.scene.dark?.(u) && !(opening && t < 1.2) ? WHITE : INK; c.fillText(cap.text, W / 2, CAPTION_Y, 940); c.restore();
   }
   return { draw, hits: shots.flatMap(x => (x.scene.hits || []).filter(([t]) => t < x.T).map(([t, kind]) => ({ t: x.start + Math.max(0, t), kind }))) };
 }
-// 封面：整张红底大字，在信息流里先看清题目。
-export function cover(ctx, title) {
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H); disc(ctx, 540, 960, 620, RED);
-  const b = layout(ctx, title, { size: 188, min: 90, width: 960, lines: 4, weight: 900 }); write(ctx, b, { x: 540, y: 960 - b.height / 2, color: WHITE, align: 'center' });
+// 封面。版式按 1080 宽的一栏来排，画布是别的比例时整栏居中（横版靠左的样子就靠左），横版和方形缩小一点。
+// 竖版在主页会被裁成 3:4，所以字都放在中间那一块。用户自己分了行就照他的分。
+export function cover(ctx, title, { width = W, height = H, look = 'disc', image = null } = {}) {
+  if (look === 'photo' && !image) look = 'disc';
+  const k = Math.min(1, height / 1340), left = look !== 'disc', color = look === 'paper' ? INK : WHITE;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = { red: RED, night: INK, photo: INK }[look] || PAPER; ctx.fillRect(0, 0, width, height);
+  if (look === 'photo') {
+    const z = Math.max(width / image.width, height / image.height), w = image.width * z, h = image.height * z; ctx.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+    const g = ctx.createLinearGradient(0, height * .2, 0, height); g.addColorStop(0, '#15171a00'); g.addColorStop(.55, '#15171ab8'); g.addColorStop(1, '#15171ae6'); ctx.fillStyle = g; ctx.fillRect(0, 0, width, height);
+  }
+  ctx.setTransform(k, 0, 0, k, left && width > W ? 20 : width / 2 - 540 * k, height / 2 - 960 * k); if (look === 'disc') disc(ctx, 540, 960, 620, RED);
+  const own = String(title).split('\n').map(x => x.trim()).filter(Boolean).slice(0, 5), fit = { size: left ? 176 : 188, min: 90, width: left ? 860 : 960, weight: 900 };
+  let boxes = own.length > 1 ? own.map(x => layout(ctx, x, { ...fit, min: 48, lines: 1 })) : [layout(ctx, own[0] || '', { ...fit, lines: 4 })];
+  if (boxes.length > 1) { const size = Math.min(...boxes.map(b => b.size)); boxes = own.map(x => layout(ctx, x, { ...fit, size, min: Math.min(48, size), lines: 1 })); }
+  const tall = boxes.reduce((n, b) => n + b.height, 0); let y = look === 'photo' ? Math.min(960 + height / k / 2 - 110, 1600) - tall : 960 - tall / 2;
+  for (const b of boxes) { write(ctx, b, left ? { y, color } : { x: 540, y, color, align: 'center' }); y += b.height; }
+  const end = boxes.at(-1)?.rows.at(-1); if (left && end) disc(ctx, LEFT + end.width + 52, y - boxes.at(-1).step * .3, 30, look === 'red' ? WHITE : RED);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
 }

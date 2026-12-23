@@ -23,3 +23,20 @@ test('导出：看片子实际用的照片；同名同时导出各占一个文�
   await assert.rejects(exportVideo({ project, exportRoot, files, assetIds: ['a'] }), /不可公开/); await assert.rejects(exportVideo({ project, exportRoot, files, assetIds: ['gone'] }), /已经从作品中删除/); await assert.rejects(exportVideo({ project, exportRoot, files }), /清单/); assert.deepEqual(fs.readdirSync(exportRoot), []);
   const dirs = await Promise.all(Array.from({ length: 6 }, () => exportVideo({ project, exportRoot, files, assetIds: ['b'] }))); assert.equal(new Set(dirs.map(d => d.dir)).size, 6); assert.equal(fs.readdirSync(exportRoot).length, 6);
 });
+
+const O = require('../core/output.cjs');
+test('文件名用片名：去掉 Markdown 记号和不能用的字符，不会空、不会太长', () => {
+  assert.equal(O.fileName('# 痛苦来源于分辨能力'), '痛苦来源于分辨能力'); assert.equal(O.fileName('a/b:c?"d"'), 'a b c d'); assert.equal(O.fileName('  ...'), '作品'); assert.equal(O.fileName('CON'), '_CON'); assert.equal([...O.fileName('🏠'.repeat(50))].length, 30); assert.equal(O.fileName('../../x'), 'x');
+  const d = new Date(2026, 11, 2, 9, 5); assert.equal(O.folderName('片名', d), '片名 2026-12-02 0905'); assert.equal(O.folderName('片名', d, 'date'), '2026-12-02 0905 片名');
+});
+test('导出选项乱填也有合理的值，竖版封面始终在', () => {
+  const o = O.cleanOutput({ quality: '__proto__', fps: 999, covers: ['x', '4x3'], srt: 'no', burn: false }); assert.deepEqual([o.quality, o.fps, o.covers, o.srt, o.burn], ['normal', 30, ['9x16', '4x3'], true, false]); assert.deepEqual(O.cleanOutput(null).covers, ['9x16', '3x4']);
+});
+test('发布文案分栏，没写的栏不出现；标题超长只提醒', () => {
+  assert.equal(O.postOf({ title: '片名', tags: '', summary: '', body: '正文。' }), '【标题】\n片名\n\n【正文】\n正文。'); assert.deepEqual(['dy', 'xhs', 'sph'].map(k => O.titleFit('字'.repeat(25), k).ok), [true, false, false]); assert.equal(O.titleOf('片名', { xhs: ' 另写的 ' }, 'xhs'), '另写的'); assert.equal(O.titleOf('片名', { xhs: ' ' }, 'xhs'), '片名');
+  assert.match(O.postOf({ title: '片名', titles: { xhs: '小红书用的', dy: ' ' }, tags: '#认知', summary: '', body: '正文。' }), /【标题】\n片名\n\n【小红书标题】\n小红书用的\n\n【话题】\n#认知\n\n【正文】/);
+});
+test('导出不接受重名和带路径的文件', async () => {
+  const exportRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yy-out-')), project = { name: '院子', assets: {} };
+  for (const files of [[{ name: 'a.jpg', bytes: 'x' }, { name: 'A.jpg', bytes: 'x' }], [{ name: '../a.mp4', bytes: 'x' }], [{ name: 'a.exe', bytes: 'x' }]]) await assert.rejects(exportVideo({ project, exportRoot, files, assetIds: [] }), /无效/); assert.deepEqual(fs.readdirSync(exportRoot), []);
+});

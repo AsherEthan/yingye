@@ -112,12 +112,17 @@ store.stripMetadata(bytes, ext)          // 去除 JPEG/PNG/WebP 的 EXIF、XMP�
 
 ## 界面桥 `window.studio`（preload，Claude）
 
-界面不能直接访问文件系统。`contextIsolation` 开、`nodeIntegration` 关、`sandbox` 开，页面 CSP 禁止一切外部连接。联网的只有主进程里的 MiniMax 配音（独立 session 分区）和用户主动发送的 AI 写稿。
+界面不能直接访问文件系统。`contextIsolation` 开、`nodeIntegration` 关、`sandbox` 开，页面 CSP 禁止一切外部连接。联网的只有主进程里的 MiniMax 配音（独立 session 分区）和用户主动发送的 AI 写稿（`main/ai.cjs`，另一条独立分区）。
+
+`main/ai.cjs`：服务清单在 `SERVICES`，除 Anthropic 外都走 OpenAI 兼容格式；模型名不写死，连接时读对方的 `/models`。配置在 userData 的 `ai.json`，密钥用 safeStorage 加密，不回传界面，换了地址必须重填，不跟随跳转。不发 temperature，新模型会拒绝。界面在 `renderer/service.js`。`YINGYE_AI` 只在测试目录下生效。
+
+换电脑：视频字体随包（`renderer/fonts/`，OFL 许可）；`settings.json` 里的导出位置不可写时退回默认并给出 `exportMoved`。
 
 ## 视频
 
-- `core/video.cjs`：文案拆分镜、断行、字幕、配音与文字对齐、时间轴。只用原文，不生成新文案。
+- `core/video.cjs`：文案拆分镜、断行、字幕、配音与文字对齐、时间轴。只用原文，不生成新文案。有 `video.flow` 且用 MiniMax 时整段合成（`runsOf`），停顿在本机把录音原有的安静处拉长或缩短（`timeline`）；没有 `flow` 的旧片一句一句配，发送内容和存档名不变，不会重复收费。MiniMax 的字词时间比录音早 0.2 到 0.6 秒，用实测停顿校准（`settle`）。讲述方式存在 settings 的 `styles`，读写都过 `cleanStyles`；选用时由 `styleFor` 把参数抄进作品（`pace`、`gaps`、`pitch`、`level`），改设置不影响别的作品。界面在 `renderer/tune.js`。
 - `main/voice.cjs` + `voice-worker.cjs`：独立进程跑本机语音包 `voice/`。引擎读不了中文路径，所以工作目录设为语音包目录，参数只用相对路径。
+- `core/output.cjs`：导出选项（settings 的 `output`，读写都过 `cleanOutput`）、文件夹和文件命名、发布文案分栏、标题字数提醒。视频版本的文件名记在历史版本的 `outputs[].files`，作品里 `video.cover {look, text, assetId}`、`video.titles {dy, xhs, sph}`、`video.tags`、`video.intro` 都是选填，没有就用片名和设置里的样子（`coverOf`、`post`），并且都进核对清单。早先的版本固定叫「视频.mp4」「封面.jpg」，两种都能读。界面在 `renderer/outset.js`。
 - `main/minimax.cjs`：MiniMax 云端配音，音色 id 以 `mm:` 开头，其余 id 走本机语音。密钥用 safeStorage 加密存在 userData 的 `minimax.json`，不回传界面。配好的句子存 `voice-cache/`，最多约 1000 句，带校验值；账户自己的声音按密钥分开存。结果未知的请求（超时、连接中断）不自动重发，免得重复收费。`speakStop(job)` 只拦还没发出的句子。有逐词时间就用 `alignWords` 对齐，没有则退回 `align`。
 - 错误带 `code:'VOICE_HALT'` 表示后面的句子也做不了（密钥、余额、断网），批量出片要整体停下。不自动换成本机声音。
 - 环境变量 `YINGYE_MINIMAX` 只在测试目录下生效，用来换成假服务。

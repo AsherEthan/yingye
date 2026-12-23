@@ -53,7 +53,7 @@ const step = async (name, fn) => { const t = Date.now(); await fn(); console.log
     await step('核对：逐项确认，不可公开会拦住导出', async () => {
       await act('go', 'publish'); await page.waitForSelector('.claim'); await shot('05-待核对');
       const claims = await page.locator('.claim').count(); assert.ok(claims >= 2);
-      await page.locator('.claim input').first().fill('现场量尺'); await act('claim'); assert.equal(await page.locator('.claim.todo').count(), claims - 1);
+      await page.locator('.claim summary').first().click(); await page.locator('.claim input').first().fill('现场量尺'); await act('claim'); assert.equal(await page.locator('.claim.todo').count(), claims - 1);
       await page.locator('[data-act="publicOk"][data-v="0"]').first().click(); assert.ok(await page.locator('#export').isDisabled()); await page.locator('.images figure.no [data-act="publicOk"]').click();
       while (await page.locator('.claim.todo').count()) await act('claim');
       while (await page.locator('.images figure.todo').count()) await page.locator('.images figure.todo [data-v="1"]').first().click();

@@ -1,11 +1,13 @@
 'use strict';
-const { app, BrowserWindow, utilityProcess, powerSaveBlocker, safeStorage, ipcMain, dialog, shell, clipboard, session, Menu } = require('electron');
+const { app, BrowserWindow, utilityProcess, powerSaveBlocker, safeStorage, ipcMain, dialog, shell, clipboard, ClipboardItem, session, Menu } = require('electron');
 const fs = require('node:fs'), path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { createStore } = require('./store.cjs');
 const { createAi } = require('./ai.cjs');
 const { createVoice } = require('./voice.cjs');
 const { createMinimax } = require('./minimax.cjs');
+const { cleanStyles } = require('../core/video.cjs');
+const { cleanOutput } = require('../core/output.cjs');
 const { exportVideo } = require('./video-export.cjs');
 const { script } = require('../core/video.cjs');
 const { reviewState } = require('../core/review.cjs');
@@ -18,11 +20,14 @@ const root = home ? path.join(home, 'data') : path.join(app.getPath('documents')
 const settingsFile = path.join(root, 'settings.json');
 const page = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
 const queueFile = path.join(root, 'queue.json');
-let win, store, ai, voice, minimax, settings, jobs = 0, awake;
+let win, store, ai, voice, minimax, settings, jobs = 0, awake, exportMoved = false;
 
 function readSettings() {
   const defaults = { exportRoot: home ? path.join(home, 'exports') : path.join(app.getPath('documents'), '映页', '导出成品'), platforms: ORDER, lastProject: '' };
-  try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) }; } catch { return defaults; }
+  let saved; try { saved = { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile, 'utf8')) }; } catch { return defaults; }
+  // 作品数据从别的电脑拷来时，里面记的盘符或用户目录这里可能没有，改用这台电脑的默认位置。
+  try { fs.mkdirSync(saved.exportRoot, { recursive: true }); fs.accessSync(saved.exportRoot, fs.constants.W_OK); } catch { saved.exportRoot = defaults.exportRoot; exportMoved = true; }
+  return saved;
 }
 function writeSettings(patch) {
   settings = { ...settings, ...patch };
@@ -37,16 +42,22 @@ async function exported(id, snapshotId) {
   if (typeof dir !== 'string' || !path.isAbsolute(dir) || (/^[\\/]{2}/.test(dir) && (inside.startsWith('..') || path.isAbsolute(inside)))) throw new Error('这个版本记录的位置不可用。');
   return dir;
 }
+// 文件名取自历史版本的记录，只认单纯的文件名；早先的版本用固定名字。
 async function made(id, snapshotId, name) {
-  const file = path.join(await exported(id, snapshotId), name);
+  const ext = path.extname(name), dir = await exported(id, snapshotId), list = (await store.readSnapshot(id, snapshotId)).outputs?.find(o => o.platform === 'video')?.files;
+  const own = Array.isArray(list) && list.map(f => f?.path).find(p => typeof p === 'string' && p.endsWith(ext) && !/[\\/:*?"<>|\u0000-\u001f]/.test(p)), file = path.join(dir, own || name);
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('成片已被移动或删除。可以再导出一次。');
   return file;
 }
-const openStore = () => { store = createStore({ root, exportRoot: settings.exportRoot }); };
+const openStore = () => { store = createStore({ root, exportRoot: settings.exportRoot, order: () => settings.output?.order }); };
 
 const api = {
-  info: () => ({ version: app.getVersion(), root, settings, ai: ai.available(), minimax: minimax.status(), voices: [...minimax.voices(), ...(voice.available() ? voice.voices().map(v => ({ ...v, group: '本机离线' })) : [])] }),
-  saveSettings: ({ platforms, lastProject, voice }) => writeSettings({
+  info: () => ({ version: app.getVersion(), root, settings, ai: ai.status(), exportMoved, minimax: minimax.status(), voices: [...minimax.voices(), ...(voice.available() ? voice.voices().map(v => ({ ...v, group: '本机离线' })) : [])] }),
+  saveSettings: ({ platforms, lastProject, voice, pace, says, styles, output }) => writeSettings({
+    ...(output && typeof output === 'object' && { output: cleanOutput(output) }),
+    ...(Array.isArray(styles) && { styles: cleanStyles(styles) }),
+    ...(typeof pace === 'string' && pace.length < 20 && { pace }),
+    ...(Array.isArray(says) && { says: says.filter(x => typeof x?.from === 'string' && typeof x?.to === 'string' && x.from.trim() && x.to.trim()).slice(0, 300).map(x => ({ from: x.from.trim().slice(0, 30), to: x.to.trim().slice(0, 60) })) }),
     ...(typeof voice === 'string' && voice.length < 300 && { voice }),
     ...(Array.isArray(platforms) && { platforms: ORDER.filter(p => platforms.includes(p)) }),
     ...(typeof lastProject === 'string' && { lastProject })
@@ -69,21 +80,21 @@ const api = {
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('链接格式不正确。');
     await shell.openExternal(parsed.href);
   },
-  copyText: (text, html) => clipboard.write({ text: String(text), ...(html && { html: String(html) }) }),
-  writeWithAi: input => ai.write(input),
+  copyText: (text, html) => clipboard.write([new ClipboardItem({ 'text/plain': String(text), ...(html && { 'text/html': String(html) }) })]),
+  writeWithAi: input => ai.write(input), aiConnect: input => ai.connect(input), aiChoose: input => ai.choose(input), aiRemove: id => ai.remove(id), aiTest: () => ai.test(),
   speak: input => String(input?.voice).startsWith('mm:') ? minimax.speak(input) : voice.speak(input),
   speakStop: job => { minimax.stop(job); },
   minimaxSave: input => minimax.save(input), minimaxRemove: () => minimax.remove(),
   // made 是做这支片子时的作品内容，后台出片期间原作品可能又改过，历史版本要存实际做的那份。
   async exportVideo(id, files, assetIds, made, review) {
     if (made?.id !== id || !made.video) throw new Error('缺少这支片子的内容。');
-    const { dir } = await exportVideo({ project: await store.load(id), exportRoot: settings.exportRoot, files, assetIds });
+    const { dir } = await exportVideo({ project: await store.load(id), exportRoot: settings.exportRoot, files, assetIds, title: made.video.title?.trim() || made.name, order: settings.output?.order });
     try {
-      const resolved = { platform: 'video', title: made.video.title || made.name, body: script(made.video), tags: '' };
+      const resolved = { platform: 'video', title: made.video.title || made.name, body: script(made.video), tags: String(made.video.tags ?? made.variants?.[made.video.platform]?.tags ?? '') };
       return { dir, ...await store.saveSnapshot(made, { dir, review, outputs: [{ platform: 'video', resolved, files: files.map(f => ({ path: f.name })) }] }) };
     } catch (error) { await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 4 }).catch(() => {}); throw error; }
   },
-  // 只按固定文件名读，目录来自本软件自己的历史版本。
+  // 目录和文件名都来自本软件自己的历史版本。
   async readCover(id, snapshotId) {
     const bytes = await fs.promises.readFile(await made(id, snapshotId, '封面.jpg'));
     if (bytes.length > 2e7 || bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('封面读不出来。');
@@ -157,11 +168,13 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    settings = readSettings(); openStore(); ai = createAi();
+    settings = readSettings(); openStore();
     voice = createVoice({ dir: app.isPackaged ? path.join(process.resourcesPath, 'voice') : path.join(__dirname, '../voice'), fork: (file, cwd) => utilityProcess.fork(file, [], { cwd, serviceName: 'yingye-voice' }) });
+    const secret = { available: () => safeStorage.isEncryptionAvailable(), encrypt: s => safeStorage.encryptString(s), decrypt: b => safeStorage.decryptString(b) };
+    // 写稿和配音各用一条单独的联网通道，走系统代理。测试时可换成本机的假服务，也可以当作没装 Claude Code。
+    ai = createAi({ dir: app.getPath('userData'), fetch: (...args) => session.fromPartition('ai').fetch(...args), secret, ...(home && { exe: '', hosts: process.env.YINGYE_AI ? { deepseek: process.env.YINGYE_AI } : {} }) });
     // 单独的联网通道，只给配音用；界面自己的联网仍然全部拦下。测试时可换成本机的假服务。
-    minimax = createMinimax({ dir: app.getPath('userData'), fetch: (...args) => session.fromPartition('minimax').fetch(...args), host: home && process.env.YINGYE_MINIMAX,
-      secret: { available: () => safeStorage.isEncryptionAvailable(), encrypt: s => safeStorage.encryptString(s), decrypt: b => safeStorage.decryptString(b) } });
+    minimax = createMinimax({ dir: app.getPath('userData'), fetch: (...args) => session.fromPartition('minimax').fetch(...args), host: home && process.env.YINGYE_MINIMAX, secret });
     Menu.setApplicationMenu(null);
     session.defaultSession.setPermissionRequestHandler((_, __, callback) => callback(false));
     // 制作过程不需要联网，连同界面自身的请求一起拦下。

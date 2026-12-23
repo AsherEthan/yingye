@@ -126,7 +126,8 @@ async function current(dir, id, allowNew = false) {
   }
 }
 
-function createStore({root,exportRoot,now = () => new Date(),id: makeId = randomUUID}) {
+const { folderName } = require('../core/output.cjs')
+function createStore({root,exportRoot,now = () => new Date(),id: makeId = randomUUID,order = () => 'title'}) {
   root = path.resolve(root)
   exportRoot = path.resolve(exportRoot)
   require('node:fs').mkdirSync(root,{recursive:true})
@@ -269,11 +270,7 @@ function createStore({root,exportRoot,now = () => new Date(),id: makeId = random
     const target = await snapshotFile(project.id,snapshotId)
     ensure(!await stat(target),'快照已存在','CONFLICT')
     const date = new Date(now()), exportedAt = date.toISOString()
-    const two = n => String(n).padStart(2,'0')
-    const stamp = date.getFullYear()+two(date.getMonth()+1)+two(date.getDate())+'-'+
-      two(date.getHours())+two(date.getMinutes())+two(date.getSeconds())
-    const name = Array.from(String(project.name || '作品'),c => forbidden.test(c) ? '_' : c).slice(0,80).join('')
-    const base = (reserved.test(name) ? '_' : '')+name+'_'+stamp
+    const base = folderName(project.name,date,order())
     await fs.mkdir(exportRoot,{recursive:true})
     const temp = await fs.mkdtemp(path.join(exportRoot,'.export-'))
     let dir, published = false

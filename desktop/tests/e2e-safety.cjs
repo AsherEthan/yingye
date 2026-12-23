@@ -30,7 +30,7 @@ const step = async (name, fn) => { const t = Date.now(); await fn(); console.log
       await page.waitForSelector('#modal', { state: 'hidden' }); await page.waitForTimeout(700); assert.equal(read(file).variants.xhs.passthrough, false); assert.equal(read(file).variants.xhs.pages.length, 2);
     });
     await step('未确认时写的出处备注，重绘后还在', async () => {
-      await act('go', 'publish'); assert.equal(await page.locator('.claim').count(), 2); await page.locator('.claim input').nth(0).fill('物业图纸'); await page.locator('.claim').nth(1).locator('[data-act="claim"]').click(); assert.equal(await page.locator('.claim input').nth(0).inputValue(), '物业图纸');
+      await act('go', 'publish'); assert.equal(await page.locator('.claim').count(), 2); await page.locator('.claim summary').nth(0).click(); await page.locator('.claim input').nth(0).fill('物业图纸'); await page.locator('.claim').nth(1).locator('[data-act="claim"]').click(); assert.equal(await page.locator('.claim input').nth(0).inputValue(), '物业图纸');
       await act('claim'); await saved(); assert.ok(Object.values(read(file).reviews.claims).some(c => c.note === '物业图纸'));
     });
     await step('不可公开的图片不能通过「复制图文」带出', async () => {

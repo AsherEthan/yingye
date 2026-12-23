@@ -3,7 +3,7 @@
 const http = require('node:http');
 function wav(text) {
   const rate = 32000, words = []; let t = .1; const parts = [];
-  for (const c of text) { if (/[\p{L}\p{N}]/u.test(c)) { words.push({ word: c, time_begin: t * 1000, time_end: (t + .2) * 1000 }); parts.push([t, t + .2]); t += .2; } else if (/[，。！？、：,]/u.test(c)) t += .3; }
+  for (const c of text.split(/(<#[\d.]+#>)/).flatMap(x => /^<#/.test(x) ? [+x.slice(2, -2)] : [...x])) { if (typeof c === 'number') { t += c; continue; } if (/[\p{L}\p{N}]/u.test(c)) { words.push({ word: c, time_begin: t * 1000, time_end: (t + .2) * 1000 }); parts.push([t, t + .2]); t += .2; } else if (/[，。！？、：,]/u.test(c)) t += .3; }
   const n = Math.round((t + .1) * rate), b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(0xffffffff, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(0xffffffff, 40);
   for (const [a, z] of parts) for (let i = Math.round(a * rate); i < z * rate; i++) b.writeInt16LE(Math.round(Math.sin(i / 20) * 9000), 44 + i * 2);
   return { b, words };

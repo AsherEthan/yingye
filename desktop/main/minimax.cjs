@@ -2,7 +2,7 @@
 // MiniMax 云端配音。只发送要朗读的句子和音色设置；密钥用系统加密保存，不回传给界面。
 // 接口依据：platform.minimax.cn/docs/api-reference/speech-t2a-http（2026-12 核对）。
 const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto');
-const { readable, listen } = require('../core/video.cjs');
+const { wire, spoken, listen, MOODS } = require('../core/video.cjs');
 const HOSTS = { cn: 'https://api.minimax.cn', intl: 'https://api.minimax.io' };
 const MODELS = { 'speech-2.8-hd': '高清', 'speech-2.8-turbo': '经济' };
 const M = 'Chinese (Mandarin)_';
@@ -39,10 +39,13 @@ function readWav(buf) {
 // 逐词时间，单位换成秒。结构有出入时宁可不用，改按停顿推算。
 function readWords(data) {
   const list = Array.isArray(data) ? data : data?.subtitles || [];
-  return list.flatMap(s => s?.timestamped_words || []).map(w => ({ text: String(w.word ?? ''), start: w.time_begin / 1000, end: w.time_end / 1000 })).filter(w => w.text && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start);
+  const words = list.flatMap(s => s?.timestamped_words || []).map(w => ({ text: String(w.word ?? ''), start: w.time_begin / 1000, end: w.time_end / 1000 })).filter(w => w.text && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start);
+  // 指定过读音的词会按每个音重复返回整个词，并成一条，否则字会对错位置。
+  return words.reduce((out, w) => { const last = out.at(-1); if (last && w.text.length > 1 && last.text === w.text && w.start - last.end < .05) last.end = w.end; else out.push(w); return out; }, []);
 }
-// 括号和 <#x#> 在接口里是发音和停顿指令，文案里的要当普通文字。
-const plain = text => readable(text).replace(/<#[^#]*#>/g, '，').replace(/\(/g, '（').replace(/\)/g, '）');
+// 读法可以写同音字，也可以写带声调的拼音，如 chu3 li3。斜杠和括号是接口的分隔符，去掉。
+const toneOf = ({ from, to }) => { const say = to.trim().split(/\s+/); return from.replace(/\//g, '') + '/' + (say.every(x => /^[a-zü]+[1-5]$/i.test(x)) ? say.map(x => `(${x.toLowerCase()})`).join('') : to.replace(/[/()]/g, '').trim()); };
+const okSay = say => Array.isArray(say) && say.length > 0 && say.length <= 600 && say.every((x, i) => typeof x === 'string' ? spoken(x) > 0 : typeof x === 'number' && x >= .01 && x <= 20 && typeof say[i - 1] === 'string' && typeof say[i + 1] === 'string');
 
 function createMinimax({ dir, fetch, secret, host, pause = ms => new Promise(r => setTimeout(r, ms)), wait = 120000 }) {
   const file = path.join(dir, 'minimax.json'), store = path.join(dir, 'voice-cache'), going = new Map(), sent = [];
@@ -79,33 +82,35 @@ function createMinimax({ dir, fetch, secret, host, pause = ms => new Promise(r =
       fs.mkdirSync(store, { recursive: true }); fs.writeFileSync(path.join(store, name + '.json'), JSON.stringify({ sum: sha(wav), words })); fs.writeFileSync(path.join(store, name + '.wav.tmp'), wav); fs.renameSync(path.join(store, name + '.wav.tmp'), path.join(store, name + '.wav'));
       const all = fs.readdirSync(store).filter(f => f.endsWith('.wav')); if (all.length <= 1000) return;
       const old = all.map(f => ({ f, t: fs.statSync(path.join(store, f)).mtimeMs })).sort((a, b) => a.t - b.t).slice(0, all.length - 900);
-      for (const { f } of old) { fs.rmSync(path.join(store, f), { force: true }); fs.rmSync(path.join(store, f.replace(/wav$/, 'json')), { force: true }); }
+      for (const { f } of old) for (const x of [f, f.replace(/wav$/, 'json')]) try { fs.unlinkSync(path.join(store, x)); } catch (error) { if (error.code !== 'ENOENT') throw error; } // rmSync 遇到中文路径会悄悄不删
     } catch (error) { console.error('配音没有存下来', error.message); }
   }
   function clip(wav, words) { const { samples, rate } = readWav(wav), heard = listen(samples, rate); if (!heard) throw new Error('没有生成声音'); return { samples, rate, ...heard, ...(words.length && { words }) }; }
-  async function make(text, voice, speed, name, use, check) {
+  async function make(text, voice, speed, name, use, check, { mood, dict, pitch }) {
     try { const wav = fs.readFileSync(path.join(store, name + '.wav')), { sum, words } = JSON.parse(fs.readFileSync(path.join(store, name + '.json'), 'utf8')); if (sum !== sha(wav)) throw new Error('录音不完整'); const got = clip(wav, words); fs.utimesSync(path.join(store, name + '.wav'), new Date(), new Date()); return got; } catch {}
     if (!use.token) throw fault('还没有填 MiniMax 密钥，请先到设置里填写', 'VOICE_HALT');
     const data = await retry(() => post('/v1/t2a_v2', {
-      model: use.model, text: plain(text), stream: false, output_format: 'hex', language_boost: voice.startsWith('Cantonese') ? 'Chinese,Yue' : 'auto', text_normalization_mode: 'basic',
-      voice_setting: { voice_id: voice, speed, vol: 1, pitch: 0 }, audio_setting: { sample_rate: 32000, format: 'wav', channel: 1 }, subtitle_enable: true, subtitle_type: 'word'
+      model: use.model, text, stream: false, output_format: 'hex', language_boost: voice.startsWith('Cantonese') ? 'Chinese,Yue' : 'auto', text_normalization_mode: 'basic',
+      voice_setting: { voice_id: voice, speed, vol: 1, pitch, ...(mood && { emotion: mood }) }, ...(dict.length && { pronunciation_dict: { tone: dict } }), audio_setting: { sample_rate: 32000, format: 'wav', channel: 1 }, subtitle_enable: true, subtitle_type: 'word'
     }, { ...use, paid: true }), check);
     const wav = Buffer.from(data.data?.audio || '', 'hex'); let words = [];
     // 时间戳拿不到不影响出声，只是同步改用推算。下载地址不带密钥。
     try { const link = new URL(data.data.subtitle_file); if (link.protocol === 'https:' || host) words = readWords(await (await fetch(link.href, { signal: AbortSignal.timeout(20000) })).json()); } catch (error) { console.error('没有取到逐词时间', error.message); }
     const got = clip(wav, words); keep(name, wav, words); return got;
   }
-  function speak({ text, voice, speed, job }) {
+  // say 是文字和停顿秒数交替的列表；mood 语气，dict 读法，take 大于 0 表示同一句再配一版。
+  function speak({ text, say = [text], voice, speed, job, mood = '', dict = [], take = '', pitch = 0 }) {
     const id = String(voice).slice(3);
-    if (typeof text !== 'string' || !text.trim() || text.length > 3000 || !id || id.length > 200 || !(speed >= .7 && speed <= 1.4)) return Promise.reject(new Error('配音内容或设置无效。'));
+    if (!okSay(say) || say.join('').length > 3000 || (mood && !MOODS[mood]) || !Array.isArray(dict) || !id || id.length > 200 || !(speed >= .7 && speed <= 1.4) || !(Number.isInteger(pitch) && Math.abs(pitch) <= 12)) return Promise.reject(new Error('配音内容或设置无效。'));
     // 排队期间改了设置，也按开始时的密钥和模型做完。自己的声音只在同一个密钥下复用，免得两个账户同名串音。
     const use = { token: key(), base: host || HOSTS[region()], model: model() }, own = VOICES.some(v => v[0] === id) ? '' : sha(use.token);
-    const name = sha(JSON.stringify([region(), use.model, id, speed, plain(text), own])).slice(0, 40), user = job || Symbol('job');
+    const sent = wire(say), tones = dict.filter(d => d?.from && d?.to).map(toneOf), extra = mood || tones.length || take || pitch ? [{ mood, tones, take: String(take), ...(pitch && { pitch }) }] : [], said = say.filter(x => typeof x === 'string').join('').trim();
+    const name = sha(JSON.stringify([region(), use.model, id, speed, sent, own, ...extra])).slice(0, 40), user = job || Symbol('job');
     if (going.has(name)) going.get(name).users.add(user);
     else {
       // 没人要了就不再发请求；已经发出的让它做完并存下，下次不用再花钱。
       const entry = { users: new Set([user]) }, check = () => { if (!entry.users.size) { going.delete(name); throw new Error('已取消'); } };
-      going.set(name, entry); entry.result = make(text, id, speed, name, use, check).catch(error => { throw fault(`「${text.trim().slice(0, 14)}${text.trim().length > 14 ? '…' : ''}」没有配成：${error.message}。`, error.code); });
+      going.set(name, entry); entry.result = make(sent, id, speed, name, use, check, { mood, dict: tones, pitch }).catch(error => { throw fault(`「${said.slice(0, 14)}${said.length > 14 ? '…' : ''}」没有配成：${error.message}。`, error.code); });
       entry.result.catch(() => {}).finally(() => { if (going.get(name) === entry) going.delete(name); });
     }
     return going.get(name).result;
